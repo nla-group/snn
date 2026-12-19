@@ -1,5 +1,7 @@
 LICENSE
+MANIFEST.in
 README.md
+pyproject.toml
 setup.py
 snnpy/__init__.py
 snnpy/snnpy.cpp
@@ -9,3 +11,4 @@ snnpy.egg-info/SOURCES.txt
 snnpy.egg-info/dependency_links.txt
 snnpy.egg-info/requires.txt
 snnpy.egg-info/top_level.txt
+tests/test_queries.py

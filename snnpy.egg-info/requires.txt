@@ -1,3 +1,2 @@
 numpy
 scipy
-pybind11>=2.2

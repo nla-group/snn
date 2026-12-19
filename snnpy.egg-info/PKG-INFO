@@ -1,13 +1,13 @@
-Metadata-Version: 2.2
+Metadata-Version: 2.4
 Name: snnpy
-Version: 0.0.8
+Version: 0.0.9
 Summary: A lightweight fast exact radius query algorithm
 Home-page: https://github.com/nla-group/snn.git
 Author: Xinye Chen, Stefan Güttel
 Author-email: xinye.chen@manchester.ac.uk, stefan.guettel@manchester.ac.uk
 Maintainer: Xinye Chen, Stefan Güttel
 Maintainer-email: xinye.chen@manchester.ac.uk, stefan.guettel@manchester.ac.uk
-License: MIT License
+License: MIT
 Classifier: Intended Audience :: Science/Research
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python
@@ -20,11 +20,11 @@ Classifier: Programming Language :: Python :: 3.6
 Classifier: Programming Language :: Python :: 3.7
 Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9
+Classifier: Programming Language :: Python :: 3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: numpy
 Requires-Dist: scipy
-Requires-Dist: pybind11>=2.2
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier
@@ -32,6 +32,7 @@ Dynamic: description
 Dynamic: description-content-type
 Dynamic: home-page
 Dynamic: license
+Dynamic: license-file
 Dynamic: maintainer
 Dynamic: maintainer-email
 Dynamic: requires-dist
@@ -39,13 +40,12 @@ Dynamic: summary
 
 ## SNN: Fast and exact fixed-radius neighbor search
 
-[![C/C++ CI](https://github.com/nla-group/snn/actions/workflows/c-cpp.yml/badge.svg)](https://github.com/nla-group/snn/actions/workflows/c-cpp.yml)
 [![!pypi](https://img.shields.io/pypi/v/snnpy?color=white)](https://pypi.org/project/snnpy/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![DOI](https://zenodo.org/badge/532659733.svg)](https://zenodo.org/doi/10.5281/zenodo.10275013)
 
 
-SNN is a fast and exact fixed-radius nearest neighbor search algorithm [1]. It uses the first principal component of the data to prune the search space and speeds up Euclidean distance computations using high-level BLAS routines. SNN is implemented in native Python. On many problems, SNN is faster than KDtree and Balltree in the scikit-learn package. There is also a C++ implementation of SNN. 
+SNN is a fast and exact fixed-radius nearest neighbor search algorithm [1]. It uses the first principal component of the data to prune the search space and speeds up Euclidean distance computations using high-level BLAS routines. SNN is implemented in native Python. On many problems, SNN is faster than KDtree and Balltree in the scikit-learn package. 
 
 ### Reproducibility
 
@@ -53,11 +53,34 @@ To reproduce the experiments from the paper [1], see the instructions and code i
 
 ### Python installation
 
-The native Python implementation of SNN can be installed by:
+Run the following command from the repository root to install the current checkout.
 
 ```sh
-pip install snnpy
+python -m pip install .
 ```
+
+The Python API uses NumPy and SciPy. A source build also tries to compile
+`snnpy.snnomp` with C++17, OpenMP and BLAS (including `cblas.h`). If compilation
+or linking fails, the Python API still works. This command checks whether the native backend is available.
+
+```sh
+python -c "import snnpy; print(hasattr(snnpy, 'snnomp'))"
+```
+
+Set `SNNPY_OPENMP` when building from source to choose a mode. The default
+is `auto`. On Linux and macOS, use one of the following commands to override it.
+
+```sh
+# Skip the native extension.
+SNNPY_OPENMP=0 python -m pip install .
+
+# Require the native extension and report any build failure.
+SNNPY_OPENMP=1 python -m pip install .
+```
+
+Only native builds provide `SNN_FLOAT`, `SNN_DOUBLE` and `snnpy.snnomp`.
+A prebuilt wheel already has its backend selected. The examples below use
+the Python API. The optional KDTree comparison also requires scikit-learn.
 
 ### Usage
 
@@ -81,7 +104,7 @@ print("SNN index time:", time()-st)
 # query neighbors of X[0]
 st = time()
 ind,dist = snn_model.query_radius(X[0], radius, return_distance=True)
-# If remove the returning of the associated distance, use: ind, dist = snn_model.query_radius(X[0], radius, return_distance=False)
+# For indices only, use ind = snn_model.query_radius(X[0], radius)
 sort_ind = np.argsort(dist)
 print("SNN query time:", time()-st)
 
@@ -113,21 +136,13 @@ print("number of neighbors:", len(ind2[0]))
 # number of neighbors: 550
 ```
 
-
-We also support multi-point queries which exploit single-threaded BLAS-3 (multi-threading is under development):
-
-```python
-ind = snn_model.radius_batch_query(X[:10], radius) 
-```
-
-``snn_model.radius_batch_query`` uses Numba for further speedup. For the first run, Numba has to go through the code and optimize it, adding extra overhead. Each subsequent run of batch queries will be much faster.
-
 ### License
 All the content in this repository is licensed under the MIT License. 
 
 
 ## Reference
 
+```
 Chen X, Güttel S. 2024. Fast and exact fixed-radius neighbor search based on sorting. PeerJ Computer Science 10:e1929 https://doi.org/10.7717/peerj-cs.1929
 ```
 

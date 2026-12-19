@@ -1,108 +1,176 @@
-## SNN: Fast and exact fixed-radius neighbor search
+# SNN · Fixed-radius neighbor search
 
-[![!pypi](https://img.shields.io/pypi/v/snnpy?color=white)](https://pypi.org/project/snnpy/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![DOI](https://zenodo.org/badge/532659733.svg)](https://zenodo.org/doi/10.5281/zenodo.10275013)
+[![PyPI version](https://img.shields.io/pypi/v/snnpy?style=flat&logo=pypi&logoColor=white&label=PyPI&labelColor=253449&color=2878BA)](https://pypi.org/project/snnpy/)
+[![Python with NumPy and SciPy](https://img.shields.io/badge/Python-NumPy_%2B_SciPy-3677A8?style=flat&logo=python&logoColor=white&labelColor=253449)](#quick-start)
+[![Optional OpenMP backend](https://img.shields.io/badge/OpenMP-optional-087F78?style=flat&logo=cplusplus&logoColor=white&labelColor=253449)](#openmp)
+[![PeerJ Computer Science paper](https://img.shields.io/badge/PeerJ_CS-e1929-6554B5?style=flat&logo=doi&logoColor=white&labelColor=253449)](https://doi.org/10.7717/peerj-cs.1929)
+[![Zenodo archive](https://img.shields.io/badge/Zenodo-DOI-126B9E?style=flat&logo=zenodo&logoColor=white&labelColor=253449)](https://doi.org/10.5281/zenodo.10275013)
+[![MIT license](https://img.shields.io/badge/License-MIT-27804B?style=flat&logo=opensourceinitiative&logoColor=white&labelColor=253449)](https://github.com/nla-group/snn/blob/master/LICENSE)
 
+**Find the rows of a NumPy array within a given Euclidean distance of a query point.**
+Build the index once, then reuse it for individual points or batches. The number of
+neighbors can vary from one query to the next.
 
-SNN is a fast and exact fixed-radius nearest neighbor search algorithm [1]. It uses the first principal component of the data to prune the search space and speeds up Euclidean distance computations using high-level BLAS routines. SNN is implemented in native Python. On many problems, SNN is faster than KDtree and Balltree in the scikit-learn package. 
+[Quick start](#quick-start) · [Batch queries](#batch-queries) · [OpenMP](#openmp) · [Benchmarks](#benchmarks) · [Citation](#citation)
 
-### Reproducibility
+## Quick start
 
-To reproduce the experiments from the paper [1], see the instructions and code in the `exp` subfolder.
-
-### Python installation
-
-Run the following command from the repository root to install the current checkout.
+Install or upgrade `snnpy` from [PyPI](https://pypi.org/project/snnpy/).
+The Python API uses NumPy and SciPy and works without a C++ compiler.
 
 ```sh
-python -m pip install .
+python -m pip install --upgrade snnpy
 ```
 
-The Python API uses NumPy and SciPy. A source build also tries to compile
-`snnpy.snnomp` with C++17, OpenMP and BLAS (including `cblas.h`). If compilation
-or linking fails, the Python API still works. This command checks whether the native backend is available.
+Upgrading from 0.0.8? Version [0.0.9](https://pypi.org/project/snnpy/0.0.9/)
+fixes the missing `snnpy.snnomp` import.
+
+### Find nearby points
+
+Which points are within 2.5 units of `(0, 2)`? Each row of `X` is one point.
+
+```python
+import numpy as np
+from snnpy import build_snn_model
+
+X = np.array([[0., 0.], [4., 0.], [0., 3.], [4., 4.]])
+index = build_snn_model(X)
+
+q = np.array([0., 2.])
+ids = index.query_radius(q, r=2.5)
+print(np.sort(ids))  # [0 2]
+```
+
+The indices refer to the original rows of `X`. Use `X[ids]` to retrieve their coordinates.
+
+### Get distances and sort by proximity
+
+Row 2 is one unit from the query. Row 0 is two units away. To get the nearest
+point first, sort both arrays with the same permutation.
+
+```python
+ids, distances = index.query_radius(q, r=2.5, return_distance=True)
+order = np.argsort(distances)
+
+print(ids[order])        # [2 0]
+print(distances[order])  # [1. 2.]
+```
+
+## Batch queries
+
+Reuse the same index for three queries. The last query has no neighbors.
+
+```python
+Q = np.array([[0., 2.], [4., 1.], [9., 9.]])
+groups = index.batch_query_radius(Q, r=2.5)
+
+print([np.sort(ids).tolist() for ids in groups])
+# [[0, 2], [1], []]
+```
+
+For `X` of shape `(n, d)`, use a vector of shape `(d,)` for one query and a
+matrix of shape `(m, d)` for a batch. The current Python index requires at least
+two features.
+
+| Python call | Default result | With `return_distance=True` |
+| --- | --- | --- |
+| `index.query_radius(q, r)` | One index array | `(indices, distances)` |
+| `index.batch_query_radius(Q, r)` | One index array per query in a list | Two lists, `(index_groups, distance_groups)` |
+
+Results follow the index's projection order. Each distance corresponds to the
+index at the same position. Batch results preserve the input query order.
+
+## OpenMP
+
+The optional C++ backend returns Python lists of indices. Use `SNN_DOUBLE` for
+`float64` and `SNN_FLOAT` for `float32`. Pass C-contiguous arrays of the
+matching dtype. The native batch method is called **`query_radius_batch`**.
+
+```python
+import snnpy
+
+if hasattr(snnpy, "snnomp"):
+    native = snnpy.SNN_DOUBLE(np.ascontiguousarray(X), num_threads=4)
+    groups = native.query_radius_batch(np.ascontiguousarray(Q), 2.5)
+    print([sorted(ids) for ids in groups])  # [[0, 2], [1], []]
+```
+
+See the [OpenMP example](https://github.com/nla-group/snn/blob/master/examples/omp_test.py)
+for single and batch queries in both precisions.
+
+<details>
+<summary><strong>Choose a backend when building from source</strong></summary>
+
+From the repository root, choose one of the commands below. The default
+build tries to compile the extension with C++17, OpenMP and BLAS, including
+`cblas.h`. If compilation or linking fails, the Python API remains available.
+These settings only apply when building from source.
+
+| `SNNPY_OPENMP` | Behavior | Example on Linux or macOS |
+| --- | --- | --- |
+| `auto` | Try OpenMP and allow fallback | `python -m pip install .` |
+| `0` | Skip compilation | `SNNPY_OPENMP=0 python -m pip install .` |
+| `1` | Require a successful native build | `SNNPY_OPENMP=1 python -m pip install .` |
+
+To check the installed package, run the following command outside the repository.
 
 ```sh
 python -c "import snnpy; print(hasattr(snnpy, 'snnomp'))"
 ```
 
-Set `SNNPY_OPENMP` when building from source to choose a mode. The default
-is `auto`. On Linux and macOS, use one of the following commands to override it.
+</details>
 
-```sh
-# Skip the native extension.
-SNNPY_OPENMP=0 python -m pip install .
+## Benchmarks
 
-# Require the native extension and report any build failure.
-SNNPY_OPENMP=1 python -m pip install .
-```
+SNN sorts points by their projection onto the first principal component.
+The Python implementation uses binary search to narrow the candidate range
+before computing Euclidean distances. The smaller the range, the more work
+this step saves.
 
-Only native builds provide `SNN_FLOAT`, `SNN_DOUBLE` and `snnpy.snnomp`.
-A prebuilt wheel already has its backend selected. The examples below use
-the Python API. The optional KDTree comparison also requires scikit-learn.
+- [Time index construction and queries](https://github.com/nla-group/snn/blob/master/examples/runtime.py) on 100,000 points in 100 dimensions.
+- [Reproduce the paper's experiments](https://github.com/nla-group/snn/blob/master/exp/README.md) on synthetic and real datasets.
 
-### Usage
+For large native batches, budget for a temporary matrix of `n × m` dot products.
+With 100,000 points and 1,000 queries, the matrix alone takes about 763 MiB
+in double precision. Use smaller batches if memory is limited.
+
+
+<details>
+<summary><strong>Check all 550 neighbors against scikit-learn's KDTree</strong></summary>
+
+Install scikit-learn with `python -m pip install scikit-learn` to run this
+standalone check. It compares all matching row indices regardless of return order.
 
 ```python
 import numpy as np
-from snnpy import *
-from time import time
-
-n_samples = 100000
-n_dim =  100
-radius = 3.5
-rng = np.random.RandomState(0)
-X = rng.random_sample((n_samples, n_dim))  
-
-# build SNN model
-st = time()
-snn_model = build_snn_model(X)  
-print("SNN index time:", time()-st)
-# will be faster if return_dist is False, then no distance information come out
-
-# query neighbors of X[0]
-st = time()
-ind,dist = snn_model.query_radius(X[0], radius, return_distance=True)
-# For indices only, use ind = snn_model.query_radius(X[0], radius)
-sort_ind = np.argsort(dist)
-print("SNN query time:", time()-st)
-
-# print total number and top five indices
-print("number of neighbors:", len(ind))
-print("indices of closest five:", ", ".join([str(i) for i in ind[sort_ind][:5]]))
-
-# EXAMPLE OUTPUT
-# SNN index time: 0.2224433422088623
-# SNN query time: 0.009207725524902344
-# number of neighbors: 550
-# indices of closest five: 0, 27279, 69983, 65906, 97095
-```
-
-Compare this to sklearn's KDTree:
-
-```python
 from sklearn.neighbors import KDTree
-st = time()
-tree = KDTree(X)    
-print("KDTree index time:", time()-st)
-st = time()
-ind2 = tree.query_radius(X[0].reshape(1, -1), radius)
-print("KDTree query time:", time()-st)
-print("number of neighbors:", len(ind2[0]))
+from snnpy import build_snn_model
 
-# KDTree index time: 7.597502946853638
-# KDTree query time: 0.08962678909301758
-# number of neighbors: 550
+X = np.random.RandomState(0).random_sample((100_000, 100))
+r = 3.5
+ids = build_snn_model(X).query_radius(X[0], r)
+reference = KDTree(X).query_radius(X[:1], r)[0]
+
+np.testing.assert_array_equal(np.sort(ids), np.sort(reference))
+print(len(ids))  # 550
 ```
 
-### License
-All the content in this repository is licensed under the MIT License. 
+</details>
 
+<details>
+<summary><strong>What happens at the radius boundary?</strong></summary>
 
-## Reference
+The Python projection window excludes its upper endpoint. A point exactly on
+that endpoint can be omitted, and a zero-radius query returns an empty array.
+The native backend includes both projection endpoints. Floating-point rounding
+can also affect matches very close to the cutoff.
 
-```
-Chen X, Güttel S. 2024. Fast and exact fixed-radius neighbor search based on sorting. PeerJ Computer Science 10:e1929 https://doi.org/10.7717/peerj-cs.1929
-```
+</details>
 
+## Citation
+
+Xinye Chen and Stefan Güttel (2024).
+[Fast and exact fixed-radius neighbor search based on sorting](https://doi.org/10.7717/peerj-cs.1929).
+*PeerJ Computer Science*, 10, e1929.
+
+[MIT license](https://github.com/nla-group/snn/blob/master/LICENSE) · [Archived software on Zenodo](https://doi.org/10.5281/zenodo.10275013)
