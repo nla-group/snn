@@ -20,4 +20,18 @@ SOFTWARE.
 
 
 from .snnpy import *
-from .snnomp import *
+
+try:
+    from .snnomp import SNN_DOUBLE, SNN_FLOAT
+except ModuleNotFoundError as exc:
+    if exc.name != __name__ + ".snnomp":
+        raise
+except ImportError as exc:
+    # A compiled extension may be present without its BLAS or OpenMP runtime.
+    import warnings as _warnings
+
+    _warnings.warn(
+        f"Cannot load snnpy.snnomp ({exc}). The Python API is still available.",
+        RuntimeWarning,
+        stacklevel=2,
+    )

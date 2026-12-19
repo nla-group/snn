@@ -13,11 +13,34 @@ To reproduce the experiments from the paper [1], see the instructions and code i
 
 ### Python installation
 
-The native Python implementation of SNN can be installed by:
+Run the following command from the repository root to install the current checkout.
 
 ```sh
-pip install snnpy
+python -m pip install .
 ```
+
+The Python API uses NumPy and SciPy. A source build also tries to compile
+`snnpy.snnomp` with C++17, OpenMP and BLAS (including `cblas.h`). If compilation
+or linking fails, the Python API still works. This command checks whether the native backend is available.
+
+```sh
+python -c "import snnpy; print(hasattr(snnpy, 'snnomp'))"
+```
+
+Set `SNNPY_OPENMP` when building from source to choose a mode. The default
+is `auto`. On Linux and macOS, use one of the following commands to override it.
+
+```sh
+# Skip the native extension.
+SNNPY_OPENMP=0 python -m pip install .
+
+# Require the native extension and report any build failure.
+SNNPY_OPENMP=1 python -m pip install .
+```
+
+Only native builds provide `SNN_FLOAT`, `SNN_DOUBLE` and `snnpy.snnomp`.
+A prebuilt wheel already has its backend selected. The examples below use
+the Python API. The optional KDTree comparison also requires scikit-learn.
 
 ### Usage
 
@@ -41,7 +64,7 @@ print("SNN index time:", time()-st)
 # query neighbors of X[0]
 st = time()
 ind,dist = snn_model.query_radius(X[0], radius, return_distance=True)
-# If remove the returning of the associated distance, use: ind, dist = snn_model.query_radius(X[0], radius, return_distance=False)
+# For indices only, use ind = snn_model.query_radius(X[0], radius)
 sort_ind = np.argsort(dist)
 print("SNN query time:", time()-st)
 

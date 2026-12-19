@@ -1,0 +1,2 @@
+# Keep the native source in sdists even when SNNPY_OPENMP=0.
+include snnpy/snnpy.cpp

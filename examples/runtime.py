@@ -1,66 +1,63 @@
+"""Time index construction and queries separately, with data conversion excluded."""
+
+import os
+from statistics import median
+from time import perf_counter
+
 import numpy as np
-from snnpy import *
-from time import time
 
-import warnings
-warnings.filterwarnings("ignore")
+import snnpy
+from snnpy import build_snn_model
 
 
-n_samples = 100000
-n_dim =  100
-radius = 2
-rng = np.random.RandomState(0)
-X = rng.random_sample((n_samples, n_dim))  
+def benchmark(label, build, query, repeats=3):
+    start = perf_counter()
+    model = build()
+    print(f"{label} index time: {perf_counter() - start:.6f} s")
 
-# build SNN model
-st = time()
-snn_model = build_snn_model(X)  
-print("SNN index time:", time()-st)
-# will be faster if return_dist is False, then no distance information come out
-
-# query neighbors of X[0]
-print("\nTesting single query (float64):")
-st = time()
-for i in range(1000):
-    ind, dist = snn_model.query_radius(X[1050+i], radius, return_distance=True)
-# If remove the returning of the associated distance, use: ind, dist = snn_model.query_radius(X[0], radius, return_distance=False)
-# sort_ind = np.argsort(dist)
-print("SNN query time:", time()-st)
-print(ind)
+    query(model)  # Warm up the query path before timing it.
+    timings = []
+    for _ in range(repeats):
+        start = perf_counter()
+        result = query(model)
+        timings.append(perf_counter() - start)
+        last = result[-1]
+        del result
+    print(f"{label} query time (median): {median(timings):.6f} s")
+    print("Last query indices:", last)
 
 
-# print total number and top five indices
-#print("number of neighbors:", len(ind))
-#print("indices of closest five:", ", ".join([str(i) for i in ind[sort_ind][:5]]))
+def main():
+    data = np.random.RandomState(0).random_sample((100_000, 100))
+    queries = data[1050:2050]
+    radius = 2
 
-# EXAMPLE OUTPUT
-# SNN index time: 0.2224433422088623
-# SNN query time: 0.009207725524902344
-# number of neighbors: 550
-# indices of closest five: 0, 27279, 69983, 65906, 97095
+    # All four cases return indices only.
+    benchmark(
+        "Python single queries (float64)",
+        lambda: build_snn_model(data),
+        lambda model: [model.query_radius(q, radius) for q in queries],
+    )
+    benchmark(
+        "Python batch (float64)",
+        lambda: build_snn_model(data),
+        lambda model: model.batch_query_radius(queries, radius),
+    )
+    snnomp = getattr(snnpy, "snnomp", None)
+    if snnomp is None:
+        print("Skipping OpenMP benchmarks (optional extension unavailable).")
+        return
+
+    threads = int(os.environ.get("OMP_NUM_THREADS", "4").split(",")[0])
+    for dtype, cls in ((np.float32, snnomp.SNN_FLOAT), (np.float64, snnomp.SNN_DOUBLE)):
+        x = data.astype(dtype, copy=False)
+        q = x[1050:2050]
+        benchmark(
+            f"OpenMP batch ({dtype.__name__})",
+            lambda: cls(x, num_threads=threads),
+            lambda model: model.query_radius_batch(q, radius),
+        )
 
 
-# test new
-print("\nTesting batch query (float64):")
-st = time()
-snn_model = build_snn_model(X)
-print("SNN index time:", time()-st)
-st = time()
-results = snn_model.batch_query_radius(X[1050:(1050+1000)], radius)
-print("SNN query time:", time()-st)
-print(results[-1])
-
-
-
-# test openmp (beta)
-print("\nTesting SNN_FLOAT (float32) - beta:")
-snn_omp = snnomp.SNN_FLOAT(X.astype(float), num_threads=40)
-results = snn_omp.query_radius_batch(X[1050:(1050+1000)], radius)
-print(results[-1])
-print("SNN query time:", time()-st)
-
-print("\nTesting SNN_DOUBLE (float64) - beta:")
-snn_omp = snnomp.SNN_DOUBLE(X, num_threads=40)
-results = snn_omp.query_radius_batch(X[1050:(1050+1000)], radius)
-print("SNN query time:", time()-st)
-print(results[-1])
+if __name__ == "__main__":
+    main()

@@ -33,9 +33,9 @@ class build_snn_model:
     def query_radius(self, query, r, return_distance=False):
         query = np.subtract(query, self.mu)
         sv_q = np.inner(query, self.v)
-        left = np.searchsorted(self.sort_vals, sv_q-r)
-        right = np.searchsorted(self.sort_vals, sv_q+r)
-        dist_set =  euclid(self.xxt[left:right], self.data[left:right], query)
+        left = self.sort_vals.searchsorted(sv_q - r)
+        right = self.sort_vals.searchsorted(sv_q + r)
+        dist_set = euclid(self.xxt[left:right], self.data[left:right], query)
 
         filter_r = dist_set <= r**2
         knn_ind = self.sort_id[left:right][filter_r]
@@ -52,29 +52,49 @@ class build_snn_model:
         sv_q = queries @ self.v  
         r_sq = r ** 2
 
-        left = np.searchsorted(self.sort_vals, sv_q - r)
-        right = np.searchsorted(self.sort_vals, sv_q + r)
+        left = self.sort_vals.searchsorted(sv_q - r)
+        right = self.sort_vals.searchsorted(sv_q + r)
 
         results = []
         distances = []
 
+        # Preserve the per-row reduction for strided input. Limit the size
+        # of the temporary square array on the contiguous fast path.
+        norms = None
+        if (type(queries) is np.ndarray and queries.ndim == 2
+                and queries.flags.c_contiguous and queries.dtype.kind == 'f'
+                and len(queries) > 1):
+            norms = np.empty(len(queries), dtype=queries.dtype)
+            block = max(1, (1 << 20) // max(1, queries.strides[0]))
+            for start in range(0, len(queries), block):
+                rows = slice(start, start + block)
+                norms[rows] = np.sum(queries[rows] ** 2, axis=1)
+
         for i in range(len(queries)):
             idx_range = slice(left[i], right[i])
-            dist_sq = self.xxt[idx_range] + np.sum(queries[i] ** 2) - 2 * (self.data[idx_range] @ queries[i])
+            norm = norms[i] if norms is not None else np.sum(queries[i] ** 2)
+            dist_sq = _dist_sq(
+                self.xxt[idx_range] + norm, self.data[idx_range] @ queries[i]
+            )
 
             mask = dist_sq <= r_sq
-            indices = self.sort_id[idx_range][mask]
-
+            results.append(self.sort_id[idx_range][mask])
             if return_distance:
-                results.append(indices)
                 distances.append(np.sqrt(dist_sq[mask]))
-            else:
-                results.append(indices)
 
         return (results, distances) if return_distance else results
     
 
+def _dist_sq(norm_sum, dots):
+    # Only mutate the fresh dot-product buffer, never a model or query view.
+    if (type(dots) is np.ndarray and type(norm_sum) is np.ndarray
+            and dots.dtype.kind == 'f'
+            and dots.dtype == norm_sum.dtype and dots.shape == norm_sum.shape):
+        dots *= 2
+        return np.subtract(norm_sum, dots, out=dots)
+    return norm_sum - 2 * dots
+
+
 def euclid(xxt, X, v):
-    return (xxt + np.inner(v, v).ravel() -2*X.dot(v)).astype(float)
-
-
+    dist_sq = _dist_sq(xxt + np.inner(v, v).ravel(), X.dot(v))
+    return dist_sq.astype(float, copy=False)

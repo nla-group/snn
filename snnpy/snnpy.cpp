@@ -22,6 +22,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
+#include <memory>
+#include <utility>
 #include <vector>
 #include <cstring>
 #include <cblas.h>
@@ -43,6 +45,17 @@ private:
     int d;
     std::vector<T> data;
     std::vector<std::tuple<T, int, T>> sorted_proj_idx;
+
+    // Both query paths use the same closed interval in projection space.
+    std::pair<int, int> candidate_range(T q, T radius) const {
+        const auto begin = sorted_proj_idx.begin();
+        const auto end = sorted_proj_idx.end();
+        const auto lo = std::lower_bound(begin, end, q - radius,
+            [](const auto& p, T val) { return std::get<0>(p) < val; });
+        const auto hi = std::upper_bound(begin, end, q + radius,
+            [](T val, const auto& p) { return val < std::get<0>(p); });
+        return {static_cast<int>(lo - begin), static_cast<int>(hi - begin)};
+    }
 
     void compute_projections_and_norms(std::vector<T>& projections) {
         if constexpr (std::is_same_v<T, float>) {
@@ -166,6 +179,9 @@ public:
         } else if constexpr (std::is_same_v<T, double>) {
             q = cblas_ddot(d, first_pc.data(), 1, centered.data(), 1);
         }
+        const auto [lo, hi] = candidate_range(q, R);
+        if (lo == hi) return {};
+
         T new_norm_sq;
         if constexpr (std::is_same_v<T, float>) {
             new_norm_sq = cblas_sdot(d, centered.data(), 1, centered.data(), 1);
@@ -182,19 +198,13 @@ public:
                         centered.data(), 1, 0.0, dot_products.data(), 1);
         }
 
-        auto lower_it = std::lower_bound(sorted_proj_idx.begin(), sorted_proj_idx.end(),
-                                         q - R,
-                                         [](const auto& p, T val) { return std::get<0>(p) < val; });
-        auto upper_it = std::upper_bound(sorted_proj_idx.begin(), sorted_proj_idx.end(),
-                                         q + R,
-                                         [](T val, const auto& p) { return val < std::get<0>(p); });
-
         std::vector<int> indices;
-        indices.reserve(upper_it - lower_it);
-        for (auto it = lower_it; it != upper_it; ++it) {
-            int idx = std::get<1>(*it);
+        indices.reserve(std::min(hi - lo, 256));
+        for (int k = lo; k < hi; ++k) {
+            const auto& p = sorted_proj_idx[k];
+            int idx = std::get<1>(p);
             T dot_xy = dot_products[idx];
-            T norm_sq = std::get<2>(*it);
+            T norm_sq = std::get<2>(p);
             T dist_sq = norm_sq + new_norm_sq - T(2.0) * dot_xy; // Consistent type for 2.0
             if (dist_sq <= R_sq) indices.push_back(idx);
         }
@@ -205,13 +215,15 @@ public:
         auto buf = new_data.request();
         if (buf.ndim != 2 || buf.shape[1] != d) throw std::runtime_error("New data must be 2D array with columns = d");
         int m = buf.shape[0];
+        if (m == 0) return {};
 
         T R_sq = R * R;
-        std::vector<T> centered(m * d);
+        std::vector<T> centered(static_cast<std::size_t>(m) * d);
         #pragma omp parallel for collapse(2) schedule(static)
         for (int i = 0; i < m; i++) {
             for (int j = 0; j < d; j++) {
-                centered[i * d + j] = static_cast<T*>(buf.ptr)[i * d + j] - mean[j];
+                const auto pos = static_cast<std::size_t>(i) * d + j;
+                centered[pos] = static_cast<T*>(buf.ptr)[pos] - mean[j];
             }
         }
 
@@ -224,46 +236,70 @@ public:
                         first_pc.data(), 1, 0.0, q_values.data(), 1);
         }
 
+        std::vector<std::vector<int>> all_indices(m);
+        std::vector<int> lo(m), hi(m);
+        bool has_candidates = false;
+        for (int j = 0; j < m; ++j) {
+            std::tie(lo[j], hi[j]) = candidate_range(q_values[j], R);
+            has_candidates |= lo[j] < hi[j];
+            // The projection window may be much larger than the answer.
+            all_indices[j].reserve(std::min(hi[j] - lo[j], 256));
+        }
+        if (!has_candidates) return all_indices;
+
         std::vector<T> new_norm_sq(m);
         #pragma omp parallel for schedule(static)
         for (int i = 0; i < m; i++) {
+            const T* row = centered.data() + static_cast<std::size_t>(i) * d;
             if constexpr (std::is_same_v<T, float>) {
-                new_norm_sq[i] = cblas_sdot(d, centered.data() + i * d, 1, centered.data() + i * d, 1);
+                new_norm_sq[i] = cblas_sdot(d, row, 1, row, 1);
             } else if constexpr (std::is_same_v<T, double>) {
-                new_norm_sq[i] = cblas_ddot(d, centered.data() + i * d, 1, centered.data() + i * d, 1);
+                new_norm_sq[i] = cblas_ddot(d, row, 1, row, 1);
             }
         }
 
-        std::vector<T> dot_products(n * m);
+        // With beta = 0, GEMM overwrites the entire output buffer.
+        const auto count = static_cast<std::size_t>(n) * m;
+        std::unique_ptr<T[]> dot_products(new T[count]);
+        if (d == 0) std::fill_n(dot_products.get(), count, T(0));
         if constexpr (std::is_same_v<T, float>) {
             cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, n, m, d, 1.0f,
-                        data.data(), d, centered.data(), d, 0.0f, dot_products.data(), m);
+                        data.data(), d, centered.data(), d, 0.0f, dot_products.get(), m);
         } else if constexpr (std::is_same_v<T, double>) {
             cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, n, m, d, 1.0,
-                        data.data(), d, centered.data(), d, 0.0, dot_products.data(), m);
+                        data.data(), d, centered.data(), d, 0.0, dot_products.get(), m);
         }
 
-        std::vector<std::vector<int>> all_indices(m);
-        #pragma omp parallel for schedule(dynamic)
-        for (int j = 0; j < m; j++) {
-            T q = q_values[j];
-            auto lower_it = std::lower_bound(sorted_proj_idx.begin(), sorted_proj_idx.end(),
-                                             q - R,
-                                             [](const auto& p, T val) { return std::get<0>(p) < val; });
-            auto upper_it = std::upper_bound(sorted_proj_idx.begin(), sorted_proj_idx.end(),
-                                             q + R,
-                                             [](T val, const auto& p) { return val < std::get<0>(p); });
-
-            std::vector<int>& indices = all_indices[j];
-            indices.reserve(upper_it - lower_it);
-
-            for (auto it = lower_it; it != upper_it; ++it) {
-                int idx = std::get<1>(*it);
-                T norm_sq = std::get<2>(*it);
-                T dot_xy = dot_products[idx * m + j];
-                T dist_sq = norm_sq + new_norm_sq[j] - T(2.0) * dot_xy;
-                if (dist_sq <= R_sq) indices.push_back(idx);
+        // Visit projection ranks in ascending order for each query. In a
+        // shared window, read consecutive columns of a GEMM row together.
+        const auto scan = [&](int first, int last, int start, int stop) {
+            for (int k = first; k < last; ++k) {
+                const auto& p = sorted_proj_idx[k];
+                const int idx = std::get<1>(p);
+                const T* row = dot_products.get() + static_cast<std::size_t>(idx) * m;
+                for (int j = start; j < stop; ++j) {
+                    const T dist_sq = std::get<2>(p) + new_norm_sq[j] - T(2.0) * row[j];
+                    if (dist_sq <= R_sq) all_indices[j].push_back(idx);
+                }
             }
+        };
+
+        // Give each block exclusive ownership of its output vectors.
+        const int width = std::clamp(m / omp_get_max_threads(), 1, 32);
+        const int blocks = 1 + (m - 1) / width;
+        #pragma omp parallel for schedule(dynamic)
+        for (int block = 0; block < blocks; ++block) {
+            const int start = block * width;
+            const int stop = start + std::min(width, m - start);
+            const int left = *std::max_element(lo.begin() + start, lo.begin() + stop);
+            const int right = *std::min_element(hi.begin() + start, hi.begin() + stop);
+            if (left >= right) {
+                for (int j = start; j < stop; ++j) scan(lo[j], hi[j], j, j + 1);
+                continue;
+            }
+            for (int j = start; j < stop; ++j) scan(lo[j], left, j, j + 1);
+            scan(left, right, start, stop);
+            for (int j = start; j < stop; ++j) scan(right, hi[j], j, j + 1);
         }
         return all_indices;
     }
