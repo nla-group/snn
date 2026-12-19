@@ -4,7 +4,16 @@
 
 **Find the rows of a NumPy array within a given Euclidean distance of a query point.** Build the index once, then reuse it for individual points or batches. The number of neighbors can vary from one query to the next.
 
-[Quick start](#quick-start) · [Batch queries](#batch-queries) · [OpenMP](#openmp) · [Benchmarks](#benchmarks) · [Citation](#citation)
+<details>
+<summary><strong>Contents</strong></summary>
+
+- [Install SNN and run your first query](#quick-start)
+- [Query multiple points at once](#batch-queries)
+- [Enable the OpenMP backend](#openmp)
+- [Benchmark SNN and compare with KDTree](#benchmarks)
+- [Cite the paper](#citation)
+
+</details>
 
 ## Quick start
 
