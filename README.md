@@ -4,7 +4,7 @@
 
 **SNN** (`snnpy`) is a Python library for fixed-radius neighbor search in multidimensional data. The clustering algorithm DBSCAN, for example, needs to find all points within a given Euclidean distance of each point it visits. For 100,000 points, checking every pair would take nearly five billion distance calculations.
 
-To reduce that cost, SNN sorts the points once along the first principal component. The Python implementation uses the resulting index to narrow each search to a range of candidates, then computes their distances in the original space. User can query the index one point at a time or in batches. An optional C++ backend parallelizes batch queries with OpenMP.
+To reduce that cost, SNN sorts the points once along the first principal component. The Python implementation uses the resulting index to narrow each search to a range of candidates, then computes their distances in the original space. Users can query the index one point at a time or in batches. An optional C++ backend parallelizes batch queries with OpenMP.
 
 <details>
 <summary><strong>Contents</strong></summary>
