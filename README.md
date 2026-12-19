@@ -2,7 +2,9 @@
 
 [![PyPI version](https://img.shields.io/pypi/v/snnpy?style=flat&logo=pypi&logoColor=white&label=PyPI&labelColor=253449&color=2878BA)](https://pypi.org/project/snnpy/) [![Python with NumPy and SciPy](https://img.shields.io/badge/Python-NumPy_%2B_SciPy-3677A8?style=flat&logo=python&logoColor=white&labelColor=253449)](#quick-start) [![Optional OpenMP backend](https://img.shields.io/badge/OpenMP-optional-087F78?style=flat&logo=cplusplus&logoColor=white&labelColor=253449)](#openmp) [![PeerJ Computer Science paper](https://img.shields.io/badge/PeerJ_CS-e1929-6554B5?style=flat&logo=doi&logoColor=white&labelColor=253449)](https://doi.org/10.7717/peerj-cs.1929) [![Zenodo archive](https://img.shields.io/badge/Zenodo-DOI-126B9E?style=flat&logo=zenodo&logoColor=white&labelColor=253449)](https://doi.org/10.5281/zenodo.10275013) [![MIT license](https://img.shields.io/badge/License-MIT-27804B?style=flat&logo=opensourceinitiative&logoColor=white&labelColor=253449)](https://github.com/nla-group/snn/blob/master/LICENSE)
 
-**Find the rows of a NumPy array within a given Euclidean distance of a query point.** Build the index once, then reuse it for individual points or batches. The number of neighbors can vary from one query to the next.
+**SNN** (`snnpy`) is a Python library for fixed-radius neighbor search in multidimensional data. The clustering algorithm DBSCAN, for example, needs to find all points within a given Euclidean distance of each point it visits. For 100,000 points, checking every pair would take nearly five billion distance calculations.
+
+To reduce that cost, SNN sorts the points once along the first principal component. The Python implementation uses the resulting index to narrow each search to a range of candidates, then computes their distances in the original space. You can query the index one point at a time or in batches. An optional C++ backend parallelizes batch queries with OpenMP.
 
 <details>
 <summary><strong>Contents</strong></summary>
